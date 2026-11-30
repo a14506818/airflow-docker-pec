@@ -15,7 +15,7 @@ def inst(no=1, due="2026/12/10", days=30, **kw):
     row = {
         "Instrument_No": no, "Asset_No": f"A{no:03d}", "Instrument_Name": f"儀器{no}",
         "is_Active": "Y", "is_GMP": "N", "is_Notify_Calibration": "Y",
-        "Next_Due_Date": due, "Notify_Days_Before": days, "Cal_Vendor_Name": "岑祥",
+        "Next_Due_Date": due, "Notify_Days_Before": days, "Repair_Contact": "業務 王先生",
         "is_Maint_Contract": "N", "Contract_Expiry_Date": None, "Contract_Notify_Days_Before": None,
         "Ariba_Contract_No": None, "BPM_Contract_FormNo": None,
         "Keeper": "keeper_a", "Sub_Keeper": "sub_a", "Additional_Notify_Keeper": None,

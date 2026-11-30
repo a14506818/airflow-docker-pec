@@ -54,7 +54,7 @@ CALIBRATION = NotifyKind(
     unit="台",
     tags=("GMP", "PROCESSING", "NEW"),
     split_urgent=True,
-    columns=[("Cal_Vendor_Name", "廠商"), ("Last_PR_No", "上次 PR")],
+    columns=[("Repair_Contact", "維修聯絡資訊"), ("Last_PR_No", "上次 PR")],
     date_label="到期日",
     intro="以下是你負責或需要知悉的儀器，請安排校驗。",
     tip=None,
@@ -99,7 +99,7 @@ KINDS = {k.key: k for k in (CALIBRATION, CONTRACT)}
 # 主檔讀取欄位（兩種通知共用一支 SQL）
 MASTER_COLUMNS = [
     "Instrument_No", "Asset_No", "Instrument_Name", "is_Active", "is_GMP",
-    "is_Notify_Calibration", "Next_Due_Date", "Notify_Days_Before", "Cal_Vendor_Name",
+    "is_Notify_Calibration", "Next_Due_Date", "Notify_Days_Before", "Repair_Contact",
     "is_Maint_Contract", "Contract_Expiry_Date", "Contract_Notify_Days_Before",
     "Ariba_Contract_No", "BPM_Contract_FormNo",
     "Keeper", "Keeper_Name", "Sub_Keeper", "Sub_Keeper_Name",

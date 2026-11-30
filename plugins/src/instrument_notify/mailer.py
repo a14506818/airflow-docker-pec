@@ -42,11 +42,39 @@ def _name_cell(item, kind):
     return _e(item["Instrument_Name"]) + tags
 
 
-def _remaining_style(item):
+# 表格排版 -----------------------------------------------------------------------------------------
+WIDTH = 760  # 信件寬度（px）
+# 短欄位不換行；長文字（儀器名稱、維修聯絡資訊）自動換行，維修聯絡資訊保留原本的分行
+NOWRAP_COLS = {"Asset_No", "Due_Date", "Remaining", "Role",
+               "Last_PR_No", "Ariba_Contract_No", "BPM_Contract_FormNo"}
+MULTILINE_COLS = {"Repair_Contact"}
+HEAD_WIDTH = {"儀器名稱": 150, "維修聯絡資訊": 190}
+
+
+def _td(content, nowrap=False, align="left", css=""):
+    wrap = "white-space:nowrap;" if nowrap else "word-break:break-word;"
+    return f'<td align="{align}" style="vertical-align:top;{wrap}{css}">{content}</td>'
+
+
+def _th(label, align="left", width=None):
+    attr = f' width="{width}"' if width else ""
+    return f'<th align="{align}"{attr} style="white-space:nowrap;">{_e(label)}</th>'
+
+
+def _text(value, multiline=False):
+    """空值顯示「—」；多行文字逐行 escape 後以 <br> 接起來，並去掉空白行"""
+    s = "" if value is None else str(value).strip()
+    if multiline:
+        lines = [line.strip() for line in s.splitlines()]
+        return "<br>".join(_e(line) for line in lines if line) or "—"
+    return _e(s) or "—"
+
+
+def _remaining_css(item):
     if item["Remaining"] < 0:
-        return f' style="color:{RED};font-weight:bold;"'
+        return f"color:{RED};font-weight:bold;"
     if is_urgent(item):
-        return f' style="color:{ORANGE};font-weight:bold;"'
+        return f"color:{ORANGE};font-weight:bold;"
     return ""
 
 
@@ -111,16 +139,20 @@ def _urgent_table(kind, items):
     if not urgent:
         return ""
     rows = "".join(
-        f'<tr style="border-bottom:1px solid #f1f1f1;"><td>{_name_cell(i, kind)}</td>'
-        f'<td>{_e(i["Asset_No"])}</td><td>{_e(i["Due_Date"])}</td>'
-        f'<td align="right"{_remaining_style(i)}>{_remaining_words(i)}</td></tr>'
+        '<tr style="border-bottom:1px solid #f1f1f1;">'
+        + _td(_name_cell(i, kind))
+        + _td(_text(i["Asset_No"]), nowrap=True)
+        + _td(_text(i["Due_Date"]), nowrap=True)
+        + _td(_remaining_words(i), nowrap=True, align="right", css=_remaining_css(i))
+        + "</tr>"
         for i in urgent
     )
+    heads = (_th("儀器名稱") + _th("固資編號") + _th(kind.date_label) + _th("剩餘天數", align="right"))
     return f"""
   <tr><td style="padding:8px 28px 4px;font-size:15px;font-weight:bold;color:{RED};">需立即處理</td></tr>
   <tr><td style="padding:0 28px 16px;">
     <table width="100%" cellpadding="8" cellspacing="0" style="border-collapse:collapse;font-size:13px;">
-      <tr style="background:#fef2f2;color:#7f1d1d;"><th align="left">儀器名稱</th><th align="left">固資編號</th><th align="left">{_e(kind.date_label)}</th><th align="right">剩餘天數</th></tr>
+      <tr style="background:#fef2f2;color:#7f1d1d;">{heads}</tr>
       {rows}
     </table>
   </td></tr>"""
@@ -129,18 +161,23 @@ def _urgent_table(kind, items):
 def _full_table(kind, items):
     heads = (["儀器名稱", "固資編號", kind.date_label, "剩餘"]
              + [label for _, label in kind.columns] + ["你的角色"])
-    th = "".join(
-        f'<th align="{"right" if h == "剩餘" else "left"}">{_e(h)}</th>' for h in heads
-    )
+    th = "".join(_th(h, align="right" if h == "剩餘" else "left", width=HEAD_WIDTH.get(h)) for h in heads)
     rows = []
     for n, i in enumerate(items):
         bg = "background:#fafbfa;" if n % 2 else ""
-        extra = "".join(f"<td>{_e(i.get(col) or '—')}</td>" for col, _ in kind.columns)
+        extra = "".join(
+            _td(_text(i.get(col), multiline=col in MULTILINE_COLS), nowrap=col in NOWRAP_COLS)
+            for col, _ in kind.columns
+        )
         rows.append(
-            f'<tr style="border-bottom:1px solid #eef0ef;{bg}"><td>{_name_cell(i, kind)}</td>'
-            f'<td>{_e(i["Asset_No"])}</td><td>{_e(i["Due_Date"])}</td>'
-            f'<td align="right"{_remaining_style(i)}>{i["Remaining"]}</td>{extra}'
-            f'<td>{_e(i["Role"])}</td></tr>'
+            f'<tr style="border-bottom:1px solid #eef0ef;{bg}">'
+            + _td(_name_cell(i, kind))
+            + _td(_text(i["Asset_No"]), nowrap=True)
+            + _td(_text(i["Due_Date"]), nowrap=True)
+            + _td(str(i["Remaining"]), nowrap=True, align="right", css=_remaining_css(i))
+            + extra
+            + _td(_text(i["Role"]), nowrap=True)
+            + "</tr>"
         )
     legend = "、".join(TAG_LEGEND[t] for t in ("NEW", "PROCESSING", "GMP") if t in kind.tags)
     order = "逾期" if kind.split_urgent else "已過期"
@@ -148,7 +185,7 @@ def _full_table(kind, items):
     return f"""
   <tr><td style="padding:8px 28px 4px;font-size:15px;font-weight:bold;color:{GREEN};">{title}（{len(items)} {kind.unit}）</td></tr>
   <tr><td style="padding:0 28px 16px;">
-    <table width="100%" cellpadding="7" cellspacing="0" style="border-collapse:collapse;font-size:12px;">
+    <table width="100%" cellpadding="6" cellspacing="0" style="border-collapse:collapse;font-size:12px;">
       <tr style="background:{GREEN};color:#ffffff;">{th}</tr>
       {"".join(rows)}
     </table>
@@ -197,7 +234,7 @@ def build_html(kind, mailbox, today):
     who = f'{_e(mailbox["DisplayName"] or mailbox["Account"])}（{_e(mailbox["Account"])}）'
     return f"""<table width="100%" cellpadding="0" cellspacing="0" style="background:#f3f5f4;padding:24px 0;font-family:{FONT};">
 <tr><td align="center">
-<table width="720" cellpadding="0" cellspacing="0" style="background:#ffffff;border:1px solid #dfe5e2;border-radius:8px;">
+<table width="{WIDTH}" cellpadding="0" cellspacing="0" style="background:#ffffff;border:1px solid #dfe5e2;border-radius:8px;">
   <tr><td style="background:{GREEN};padding:20px 28px;border-radius:8px 8px 0 0;">
     <div style="color:#ffffff;font-size:20px;font-weight:bold;">{_e(kind.heading)}</div>
     <div style="color:#b7d3c5;font-size:13px;margin-top:4px;">{fmt_date(today)} · {_e(kind.schedule_label)}</div>

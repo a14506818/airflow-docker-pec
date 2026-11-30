@@ -16,6 +16,11 @@ from notify_factories import KINDS, TODAY, box, mail_item
 RED, ORANGE = "#b91c1c", "#c2410c"
 
 
+def cells(html, value):
+    """所有內容剛好等於 value 的 <td>（不管 td 上的屬性）"""
+    return re.findall(rf"<td[^>]*>{re.escape(value)}</td>", html)
+
+
 def make_items(overdue, soon, rest):
     items, n = [], 0
     for remaining, count in ((-3, overdue), (URGENT_DAYS, soon), (URGENT_DAYS + 1, rest)):
@@ -77,7 +82,7 @@ def test_stat_cards_and_sections_matrix(kind, overdue, soon, rest):
     # 每台儀器在完整清單出現一次；在「需立即處理」再出現一次（僅校驗、且為急件）
     for i in items:
         expected = 1 + (1 if kind.split_urgent and i["Remaining"] <= URGENT_DAYS else 0)
-        assert html.count(f"<td>{i['Asset_No']}</td>") == expected
+        assert len(cells(html, i["Asset_No"])) == expected
 
 
 TAGS = list(product([False, True], repeat=3))
@@ -87,7 +92,7 @@ TAGS = list(product([False, True], repeat=3))
 @pytest.mark.parametrize("gmp,processing,new", TAGS)
 def test_tag_matrix(kind, gmp, processing, new):
     html = build_html(kind, box([mail_item(1, 20, is_GMP=gmp, is_Processing=processing, is_New=new)]), TODAY)
-    name_cell = re.search(r"<td>儀器1(.*?)</td>", html).group(1)
+    name_cell = re.search(r"<td[^>]*>儀器1(.*?)</td>", html).group(1)
     supports = set(kind.tags)
     assert (">GMP</span>" in name_cell) is (gmp and "GMP" in supports)
     assert (">處理中</span>" in name_cell) is (processing and "PROCESSING" in supports)
@@ -101,11 +106,15 @@ def test_tag_matrix(kind, gmp, processing, new):
 ])
 def test_remaining_cell_colors(kind, remaining, color, words):
     html = build_html(kind, box([mail_item(1, remaining)]), TODAY)
-    full_cell = re.findall(r'<td align="right"([^>]*)>([^<]+)</td>', html)
+    right_cells = re.findall(r'<td align="right" style="([^"]*)">([^<]+)</td>', html)
+    css = f"color:{color};font-weight:bold;" if color else ""
+    want_style = f"vertical-align:top;white-space:nowrap;{css}"
     # 完整清單用數字
-    assert (f' style="color:{color};font-weight:bold;"' if color else "", str(remaining)) in full_cell
+    assert (want_style, str(remaining)) in right_cells
     if kind.split_urgent and words:
-        assert (f' style="color:{color};font-weight:bold;"', words) in full_cell
+        assert (want_style, words) in right_cells
+    if not color:
+        assert "font-weight:bold" not in "".join(s for s, _ in right_cells)
 
 
 @pytest.mark.parametrize("kind", KINDS)
@@ -114,10 +123,10 @@ def test_column_headers_and_values(kind):
     for _, label in kind.columns:
         assert f">{label}</th>" in html
     assert f">{kind.date_label}</th>" in html and ">你的角色</th>" in html
-    values = {"Cal_Vendor_Name": "岑祥", "Last_PR_No": "202611190002",
+    values = {"Repair_Contact": "業務 王先生 02-2600-6699", "Last_PR_No": "202611190002",
               "Ariba_Contract_No": "A234202600", "BPM_Contract_FormNo": "244500800"}
     for col, _ in kind.columns:
-        assert f"<td>{values[col]}</td>" in html
+        assert cells(html, values[col])
 
 
 @pytest.mark.parametrize("kind", KINDS)
@@ -125,17 +134,17 @@ def test_column_headers_and_values(kind):
 def test_empty_optional_columns_render_dash(kind, empty):
     item = mail_item(1, 5, **{col: empty for col, _ in kind.columns})
     html = build_html(kind, box([item]), TODAY)
-    assert html.count("<td>—</td>") == len(kind.columns)
+    assert len(cells(html, "—")) == len(kind.columns)
 
 
 @pytest.mark.parametrize("kind", KINDS)
 @pytest.mark.parametrize("field", ["Instrument_Name", "Asset_No", "Due_Date", "Role",
-                                   "Cal_Vendor_Name", "Last_PR_No", "Ariba_Contract_No", "BPM_Contract_FormNo"])
+                                   "Repair_Contact", "Last_PR_No", "Ariba_Contract_No", "BPM_Contract_FormNo"])
 def test_every_item_field_is_escaped(kind, field):
     payload = '<img src=x onerror="alert(1)">&'
     html = build_html(kind, box([mail_item(1, 5, **{field: payload})]), TODAY)
     assert "<img" not in html
-    shown = field not in ("Cal_Vendor_Name", "Last_PR_No", "Ariba_Contract_No", "BPM_Contract_FormNo") \
+    shown = field not in ("Repair_Contact", "Last_PR_No", "Ariba_Contract_No", "BPM_Contract_FormNo") \
         or field in dict(kind.columns)
     if shown:
         assert "&lt;img src=x onerror=&quot;alert(1)&quot;&gt;&amp;" in html
@@ -186,5 +195,5 @@ def test_rows_follow_item_order(kind):
     items = [mail_item(3, -5), mail_item(1, 2), mail_item(2, 40)]
     html = build_html(kind, box(items), TODAY)
     full = html[html.index("清單（"):]
-    positions = [full.index(f"<td>{i['Asset_No']}</td>") for i in items]
+    positions = [re.search(rf"<td[^>]*>{i['Asset_No']}</td>", full).start() for i in items]
     assert positions == sorted(positions)

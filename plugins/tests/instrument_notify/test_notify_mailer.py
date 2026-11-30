@@ -1,3 +1,4 @@
+import re
 from datetime import date
 
 import pytest
@@ -13,7 +14,7 @@ def item(no, remaining, **kw):
     i = {"Instrument_No": no, "Asset_No": f"A{no:03d}", "Instrument_Name": f"儀器{no}",
          "Due_Date": "2026/12/10", "Remaining": remaining, "Role": "保管人",
          "is_GMP": False, "is_Processing": False, "is_New": False,
-         "Cal_Vendor_Name": "岑祥", "Last_PR_No": "", "Ariba_Contract_No": "A1", "BPM_Contract_FormNo": ""}
+         "Repair_Contact": "業務 王先生", "Last_PR_No": "", "Ariba_Contract_No": "A1", "BPM_Contract_FormNo": ""}
     i.update(kw)
     return i
 
@@ -80,7 +81,7 @@ def test_html_escapes_data():
 
 def test_empty_optional_columns_show_dash():
     html = build_html(CALIBRATION, box([item(1, 20, Last_PR_No="")]), TODAY)
-    assert "<td>—</td>" in html
+    assert re.search(r"<td[^>]*>—</td>", html)
 
 
 # 寄送 ---------------------------------------------------------------------------------------------
