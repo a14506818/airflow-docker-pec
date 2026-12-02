@@ -23,7 +23,7 @@ def inst(no=1, kind=CALIBRATION, due=DEFAULT, days=30, **kw):
         "Instrument_No": no, "Asset_No": f"A{no:04d}", "Instrument_Name": f"儀器{no}",
         "is_Active": "Y", "is_GMP": "N",
         "is_Notify_Calibration": "N", "Next_Due_Date": None, "Notify_Days_Before": None,
-        "Repair_Contact": "業務 王先生 02-2600-6699",
+        "Cal_Vendor_Name": "岑祥", "Repair_Contact": "業務 王先生 02-2600-6699",
         "is_Maint_Contract": "N", "Contract_Expiry_Date": None, "Contract_Notify_Days_Before": None,
         "Ariba_Contract_No": "A234202600", "BPM_Contract_FormNo": "244500800",
         "Keeper": "keeper_a", "Sub_Keeper": "sub_a", "Additional_Notify_Keeper": None,
@@ -47,7 +47,8 @@ def mail_item(no=1, remaining=5, **kw):
     i = {"Instrument_No": no, "Asset_No": f"A{no:04d}", "Instrument_Name": f"儀器{no}",
          "Due_Date": "2026/12/10", "Remaining": remaining, "Days_Before": 30, "Role": "保管人",
          "is_GMP": False, "is_Processing": False, "is_New": False,
-         "Repair_Contact": "業務 王先生 02-2600-6699", "Last_PR_No": "202611190002",
+         "Cal_Vendor_Name": "岑祥", "Repair_Contact": "業務 王先生 02-2600-6699",
+         "Last_PR_No": "202611190002",
          "Ariba_Contract_No": "A234202600", "BPM_Contract_FormNo": "244500800"}
     i.update(kw)
     return i

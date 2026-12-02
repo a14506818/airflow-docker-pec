@@ -6,7 +6,7 @@
 """
 from html import escape
 
-from src.instrument_notify.config import URGENT_DAYS
+from src.instrument_notify.config import URGENT_DAYS, VENDOR_CONTACT
 from src.instrument_notify.rules import fmt_date, is_urgent
 
 FONT = "'Microsoft JhengHei','PingFang TC',Arial,sans-serif"
@@ -48,7 +48,7 @@ WIDTH = 760  # 信件寬度（px）
 NOWRAP_COLS = {"Asset_No", "Due_Date", "Remaining", "Role",
                "Last_PR_No", "Ariba_Contract_No", "BPM_Contract_FormNo"}
 MULTILINE_COLS = {"Repair_Contact"}
-HEAD_WIDTH = {"儀器名稱": 150, "維修聯絡資訊": 190}
+HEAD_WIDTH = {"儀器名稱": 140, "廠商／維修聯絡資訊": 230}
 
 
 def _td(content, nowrap=False, align="left", css=""):
@@ -68,6 +68,24 @@ def _text(value, multiline=False):
         lines = [line.strip() for line in s.splitlines()]
         return "<br>".join(_e(line) for line in lines if line) or "—"
     return _e(s) or "—"
+
+
+def _vendor_contact(item):
+    """廠商名稱（粗體）在上、維修聯絡資訊（灰色小字，保留分行）在下；兩者都空才顯示「—」"""
+    vendor = _text(item.get("Cal_Vendor_Name"))
+    contact = _text(item.get("Repair_Contact"), multiline=True)
+    parts = []
+    if vendor != "—":
+        parts.append(f'<div style="font-weight:bold;color:#1f2937;">{vendor}</div>')
+    if contact != "—":
+        parts.append(f'<div style="color:#4b5563;font-size:11px;line-height:1.45;margin-top:2px;">{contact}</div>')
+    return "".join(parts) or "—"
+
+
+def _mail_cell(item, col):
+    if col == VENDOR_CONTACT:
+        return _td(_vendor_contact(item))
+    return _td(_text(item.get(col), multiline=col in MULTILINE_COLS), nowrap=col in NOWRAP_COLS)
 
 
 def _remaining_css(item):
@@ -160,15 +178,12 @@ def _urgent_table(kind, items):
 
 def _full_table(kind, items):
     heads = (["儀器名稱", "固資編號", kind.date_label, "剩餘"]
-             + [label for _, label in kind.columns] + ["你的角色"])
+             + [label for _, label in kind.mail_columns] + ["你的角色"])
     th = "".join(_th(h, align="right" if h == "剩餘" else "left", width=HEAD_WIDTH.get(h)) for h in heads)
     rows = []
     for n, i in enumerate(items):
         bg = "background:#fafbfa;" if n % 2 else ""
-        extra = "".join(
-            _td(_text(i.get(col), multiline=col in MULTILINE_COLS), nowrap=col in NOWRAP_COLS)
-            for col, _ in kind.columns
-        )
+        extra = "".join(_mail_cell(i, col) for col, _ in kind.mail_columns)
         rows.append(
             f'<tr style="border-bottom:1px solid #eef0ef;{bg}">'
             + _td(_name_cell(i, kind))

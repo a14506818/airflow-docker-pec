@@ -9,7 +9,7 @@ from itertools import product
 
 import pytest
 
-from src.instrument_notify.config import CALIBRATION, CONTRACT, URGENT_DAYS
+from src.instrument_notify.config import CALIBRATION, CONTRACT, URGENT_DAYS, VENDOR_CONTACT
 from src.instrument_notify.mailer import build_html, build_subject, counts
 from notify_factories import KINDS, TODAY, box, mail_item
 
@@ -120,13 +120,15 @@ def test_remaining_cell_colors(kind, remaining, color, words):
 @pytest.mark.parametrize("kind", KINDS)
 def test_column_headers_and_values(kind):
     html = build_html(kind, box([mail_item(1, 5)]), TODAY)
-    for _, label in kind.columns:
+    for _, label in kind.mail_columns:
         assert f">{label}</th>" in html
     assert f">{kind.date_label}</th>" in html and ">你的角色</th>" in html
-    values = {"Repair_Contact": "業務 王先生 02-2600-6699", "Last_PR_No": "202611190002",
-              "Ariba_Contract_No": "A234202600", "BPM_Contract_FormNo": "244500800"}
-    for col, _ in kind.columns:
-        assert cells(html, values[col])
+    values = {"Last_PR_No": "202611190002", "Ariba_Contract_No": "A234202600", "BPM_Contract_FormNo": "244500800"}
+    for col, _ in kind.mail_columns:
+        if col == VENDOR_CONTACT:
+            assert ">岑祥</div>" in html and ">業務 王先生 02-2600-6699</div>" in html
+        else:
+            assert cells(html, values[col])
 
 
 @pytest.mark.parametrize("kind", KINDS)
@@ -134,17 +136,18 @@ def test_column_headers_and_values(kind):
 def test_empty_optional_columns_render_dash(kind, empty):
     item = mail_item(1, 5, **{col: empty for col, _ in kind.columns})
     html = build_html(kind, box([item]), TODAY)
-    assert len(cells(html, "—")) == len(kind.columns)
+    assert len(cells(html, "—")) == len(kind.mail_columns)
 
 
 @pytest.mark.parametrize("kind", KINDS)
 @pytest.mark.parametrize("field", ["Instrument_Name", "Asset_No", "Due_Date", "Role",
-                                   "Repair_Contact", "Last_PR_No", "Ariba_Contract_No", "BPM_Contract_FormNo"])
+                                   "Cal_Vendor_Name", "Repair_Contact", "Last_PR_No",
+                                   "Ariba_Contract_No", "BPM_Contract_FormNo"])
 def test_every_item_field_is_escaped(kind, field):
     payload = '<img src=x onerror="alert(1)">&'
     html = build_html(kind, box([mail_item(1, 5, **{field: payload})]), TODAY)
     assert "<img" not in html
-    shown = field not in ("Repair_Contact", "Last_PR_No", "Ariba_Contract_No", "BPM_Contract_FormNo") \
+    shown = field not in ("Cal_Vendor_Name", "Repair_Contact", "Last_PR_No", "Ariba_Contract_No", "BPM_Contract_FormNo") \
         or field in dict(kind.columns)
     if shown:
         assert "&lt;img src=x onerror=&quot;alert(1)&quot;&gt;&amp;" in html

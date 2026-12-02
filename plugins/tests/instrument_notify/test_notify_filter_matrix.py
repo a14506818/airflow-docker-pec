@@ -98,11 +98,11 @@ def test_flags_matrix(kind, gmp, processing):
 
 @pytest.mark.parametrize("kind", KINDS)
 def test_extra_columns_are_cleaned_and_present(kind):
-    row = inst(kind=kind, Repair_Contact="  王先生\n02-1234 ", Last_PR_No=None,
+    row = inst(kind=kind, Cal_Vendor_Name="  岑祥 ", Repair_Contact="  王先生\n02-1234 ", Last_PR_No=None,
                Ariba_Contract_No=" A1 ", BPM_Contract_FormNo=None, Asset_No=" 1616 ", Instrument_Name=None)
     item = select_due([row], kind, TODAY, PREV)[0][0]
     for col, _ in kind.columns:
-        assert item[col] == {"Repair_Contact": "王先生\n02-1234", "Last_PR_No": "",
+        assert item[col] == {"Cal_Vendor_Name": "岑祥", "Repair_Contact": "王先生\n02-1234", "Last_PR_No": "",
                              "Ariba_Contract_No": "A1", "BPM_Contract_FormNo": ""}[col]
     assert item["Asset_No"] == "1616" and item["Instrument_Name"] == ""
 

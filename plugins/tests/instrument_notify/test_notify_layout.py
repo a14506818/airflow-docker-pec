@@ -1,12 +1,16 @@
-"""信件排版：維修聯絡資訊欄位、多行文字、短欄位不換行、空值顯示、欄寬"""
+"""信件排版：廠商／維修聯絡資訊合併欄、多行文字、短欄位不換行、空值顯示、欄寬"""
 import re
+from itertools import product
 
 import pytest
 
-from src.instrument_notify.config import CALIBRATION, CONTRACT
+from src.instrument_notify.config import CALIBRATION, CONTRACT, VENDOR_CONTACT
 from src.instrument_notify.mailer import NOWRAP_COLS, WIDTH, build_html
 from src.instrument_notify.report import sheets
 from notify_factories import KINDS, TODAY, box, mail_item
+
+VENDOR_DIV = '<div style="font-weight:bold;color:#1f2937;">{}</div>'
+CONTACT_DIV = '<div style="color:#4b5563;font-size:11px;line-height:1.45;margin-top:2px;">{}</div>'
 
 
 def td_of(html, content):
@@ -14,28 +18,35 @@ def td_of(html, content):
     return re.findall(rf'<td[^>]*style="([^"]*)"[^>]*>{re.escape(content)}</td>', html)
 
 
-def test_calibration_has_repair_contact_instead_of_vendor():
+def test_calibration_combines_vendor_and_contact_in_mail():
     html = build_html(CALIBRATION, box([mail_item(1, 20)]), TODAY)
-    assert ">維修聯絡資訊</th>" in html and "廠商" not in html
-    assert [label for _, label in CALIBRATION.columns] == ["維修聯絡資訊", "上次 PR"]
+    assert ">廠商／維修聯絡資訊</th>" in html
+    assert ">維修聯絡資訊</th>" not in html and ">廠商</th>" not in html
+    assert [c for c, _ in CALIBRATION.mail_columns] == [VENDOR_CONTACT, "Last_PR_No"]
 
 
-def test_contract_has_no_repair_contact():
+def test_contract_has_no_vendor_or_repair_contact():
     html = build_html(CONTRACT, box([mail_item(1, 20)]), TODAY)
-    assert "維修聯絡資訊" not in html
+    assert "維修聯絡資訊" not in html and "岑祥" not in html
 
 
-@pytest.mark.parametrize("raw,shown", [
+# 廠商 × 聯絡資訊 的所有組合：(原始值, 期望顯示) ；None 表示該段不出現
+VENDORS = [("岑祥", "岑祥"), ("  瑞士商梅特勒托利多股份有限公司台灣分公司 ", "瑞士商梅特勒托利多股份有限公司台灣分公司"),
+           ("<A&B>", "&lt;A&amp;B&gt;"), ("", None), (None, None), ("   ", None)]
+CONTACTS = [
     ("張老闆\nTEL: +886-(03)2126700\n \n業務 <Peggy>", "張老闆<br>TEL: +886-(03)2126700<br>業務 &lt;Peggy&gt;"),
     ("王先生\r\n02-1234\r\n", "王先生<br>02-1234"),
     ("  單行 聯絡資訊  ", "單行 聯絡資訊"),
-    ("\n \n", "—"),
-    ("", "—"),
-    (None, "—"),
-])
-def test_repair_contact_multiline(raw, shown):
-    html = build_html(CALIBRATION, box([mail_item(1, 20, Repair_Contact=raw)]), TODAY)
-    styles = td_of(html, shown)
+    ("\n \n", None), ("", None), (None, None),
+]
+
+
+@pytest.mark.parametrize("vendor,contact", list(product(VENDORS, CONTACTS)))
+def test_vendor_contact_cell_matrix(vendor, contact):
+    (v_raw, v_shown), (c_raw, c_shown) = vendor, contact
+    html = build_html(CALIBRATION, box([mail_item(1, 20, Cal_Vendor_Name=v_raw, Repair_Contact=c_raw)]), TODAY)
+    want = (VENDOR_DIV.format(v_shown) if v_shown else "") + (CONTACT_DIV.format(c_shown) if c_shown else "")
+    styles = td_of(html, want or "—")
     assert len(styles) == 1
     assert "word-break:break-word" in styles[0] and "nowrap" not in styles[0]
 
@@ -71,14 +82,14 @@ def test_headers_never_wrap(kind):
 def test_column_widths_for_long_text_columns():
     html = build_html(CALIBRATION, box([mail_item(1, 20)]), TODAY)
     full = html[html.index("完整清單"):]
-    assert re.search(r'<th align="left" width="150"[^>]*>儀器名稱</th>', full)
-    assert re.search(r'<th align="left" width="190"[^>]*>維修聯絡資訊</th>', full)
+    assert re.search(r'<th align="left" width="140"[^>]*>儀器名稱</th>', full)
+    assert re.search(r'<th align="left" width="230"[^>]*>廠商／維修聯絡資訊</th>', full)
 
 
 def test_urgent_table_name_column_has_no_fixed_width():
     html = build_html(CALIBRATION, box([mail_item(1, 3)]), TODAY)
     urgent = html[html.index("需立即處理"):html.index("完整清單")]
-    assert 'width="150"' not in urgent
+    assert 'width="140"' not in urgent
 
 
 @pytest.mark.parametrize("kind", KINDS)
@@ -105,4 +116,16 @@ def test_mail_width():
 
 def test_excel_uses_repair_contact():
     labels = [label for _, label in dict((t, c) for t, _, c in sheets(CALIBRATION))["通知清單"]]
-    assert "維修聯絡資訊" in labels and "廠商" not in labels
+    # Excel 仍分成兩欄，方便篩選
+    assert "廠商" in labels and "維修聯絡資訊" in labels and "廠商／維修聯絡資訊" not in labels
+
+
+def test_vendor_contact_keeps_other_cells_top_aligned_with_long_content():
+    long_contact = "\n".join(f"第{n}行 聯絡資訊 0912-345-678" for n in range(8))
+    html = build_html(CALIBRATION, box([mail_item(1, 3, Cal_Vendor_Name="瑞士商梅特勒托利多股份有限公司台灣分公司",
+                                                  Repair_Contact=long_contact)]), TODAY)
+    assert html.count("<br>") >= 7
+    row = html[html.index("完整清單"):]
+    row = row[row.index("<tr style=\"border-bottom"):]
+    row = row[:row.index("</tr>")]
+    assert all(s.startswith("vertical-align:top;") for s in re.findall(r'<td align="[a-z]+" style="([^"]*)"', row))
