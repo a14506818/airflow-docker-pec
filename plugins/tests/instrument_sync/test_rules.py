@@ -1,3 +1,5 @@
+from datetime import date
+
 import pytest
 
 from src.instrument_sync.config import FIELD_MAP, WRITABLE_COLUMNS
@@ -13,6 +15,7 @@ def sap_row(anln1="161670000530", **kw):
         "ANLN1": anln1, "TXT50": "精密天平", "TXA50": "MR3002", "ANLKL": "00161670",
         "TXK50": "儀器設備", "STORT": "C004", "STORT_TXT": "18樓實驗室", "KOSTL": "1000316200",
         "KTEXT": "毒理藥動部", "KFZKZ": "91240401", "ORD41": "1",
+        "AKTIV": "20240911", "DEAKT": "",
     }
     row.update(kw)
     return normalize_sap_rows([row])[0]
@@ -20,7 +23,8 @@ def sap_row(anln1="161670000530", **kw):
 
 def master_row(no=1, asset="161670000530", **kw):
     row = {
-        "Instrument_No": no, "Asset_No": asset,
+        "Instrument_No": no, "Asset_No": asset, "Reg_Type": "ASSET",
+        "Acquisition_Date": "2024-09-11 00:00:00", "Deactivate_Date": None, "is_Active": "Y",
         "Instrument_Name": "精密天平", "Instrument_Spec": "MR3002", "Asset_Type": "161670",
         "Asset_Type_Name": "儀器設備", "Location_Code": "C004", "Location_Name": "18樓實驗室",
         "Cost_Center_Code": "1000316200", "Cost_Center_Name": "毒理藥動部",
@@ -44,8 +48,11 @@ MEMBERS = [
 ]
 
 
-def run(master, sap, members=MEMBERS):
-    return compute_sync(master, sap, members)
+TODAY = date(2026, 12, 9)
+
+
+def run(master, sap, members=MEMBERS, today=TODAY):
+    return compute_sync(master, sap, members, today)
 
 
 # F1/F2 正規化與檢核 ---------------------------------------------------------------------------------
@@ -114,9 +121,10 @@ def test_whitespace_only_difference_is_not_a_change():
 
 
 def test_only_whitelisted_columns_are_ever_written():
+    # BPM 自己維護的欄位（is_Active／Acquisition_Date 已改由 SAP 同步，見 test_sync_status_fields）
     bpm_fields = {"is_GMP": "Y", "Cal_Cycle_Days": 365, "Last_Cal_Date": "2026/01/01",
-                  "is_Active": "N", "Acquisition_Date": "2024-09-11 00:00:00",
-                  "Contract_Expiry_Date": "2027/01/01", "Next_Due_Date": "2027/01/01"}
+                  "Contract_Expiry_Date": "2027/01/01", "Next_Due_Date": "2027/01/01",
+                  "is_Notify_Calibration": "N", "Notify_Days_Before": 30}
     sap = sap_row(TXT50="新名稱", STORT="Z999", KFZKZ="91000001")
     r = run([master_row(**bpm_fields)], [sap])
     written = set(r["updates"][1])

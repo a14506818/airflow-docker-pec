@@ -290,8 +290,13 @@ sudo ufw allow 443/tcp   # 有啟用 HTTPS 時
 
 * **規則**：集中在 `plugins/src/instrument_sync/rules.py`（純 Python），欄位對應與 RFC 參數在 `config.py`。修改規則需同步更新測試、經 code review，上線前先跑 dry-run。
 * **Dry-run**：UI「Trigger DAG w/ config」勾選 `dry_run`（或 conf `{"dry_run": true}`），只比對並寄出差異清單，不寫入主檔；附件檔名結尾為 `__DRYRUN`。
+* **取得日期／停用日期／是否啟用**（只限 `Reg_Type = 'ASSET'`）：以 SAP 為準，SAP 空值也會寫回，和其他欄位的「空值不覆蓋」不同。
+  * `Acquisition_Date` ← `AKTIV`、`Deactivate_Date` ← `DEAKT`，寫成 `yyyy-MM-dd 00:00:00`；空值或 `00000000` 寫 NULL。只比前 10 碼，相同就不寫。
+  * `is_Active`：`DEAKT` 有值且 ≤ 執行日 → `N`，其他 → `Y`（SAP 取消停用時改回 `Y`）。變動列在報表「本次停用／重新啟用」。
+  * RFC 參數 `PI_DATE` 必須留空：傳 `X` 會排除已停用資產，就無法把 BPM 改成停用。
+  * PRD 上線前置：SAP RFC 修改已 transport、BPM 正式機已建 `Deactivate_Date` 欄位。RFC 沒有 `PI_DATE` 參數或沒回傳 `AKTIV`／`DEAKT` 時，同步會直接失敗、主檔不變。
 * **收件人**：只寄 `email_receiver_list`（IT）。
-* **告警**：任一 task 失敗（重試 2 次、間隔 10 分鐘）寄失敗通知；04:00 尚未完成寄 SLA 告警。SAP 資料檢核不通過（0 筆、資產編號空值或重複）直接失敗不重試，主檔不變。
+* **告警**：任一 task 失敗（重試 2 次、間隔 10 分鐘）寄失敗通知；04:00 尚未完成寄 SLA 告警。SAP 資料檢核不通過（0 筆、資產編號空值或重複、缺少 `AKTIV`／`DEAKT`、日期格式錯誤）直接失敗不重試，主檔不變。
 
 ### `instrument_calibration_notify` / `instrument_contract_notify`（儀器到期通知）
 

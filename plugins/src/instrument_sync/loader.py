@@ -74,7 +74,8 @@ def sync_master(**context):
     conn = pyodbc.connect(get_mssql_conn_str(), timeout=5)  # autocommit=False
     try:
         master = read_master(conn.cursor(), lock=not dry_run)
-        result = compute_sync(master, sap_rows, members)
+        today = pendulum.now("Asia/Taipei").date()
+        result = compute_sync(master, sap_rows, members, today)
         stats = result["stats"]
         print(f"✅ 比對完成：{stats}")
 

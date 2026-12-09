@@ -25,6 +25,11 @@ SHEETS = [
         ("Instrument_No", "儀器序號"), ("Asset_No", "資產編號"), ("Instrument_Name", "儀器名稱"),
         ("Role", "角色"), ("Value", "帳號／SAP 帳號"), ("Reason", "說明"),
     ], "儀器管理窗口"),
+    ("本次停用／重新啟用", "activation_changes", [
+        ("Instrument_No", "儀器序號"), ("Asset_No", "資產編號"), ("Instrument_Name", "儀器名稱"),
+        ("Keeper", "保管人帳號"), ("Keeper_Name", "保管人姓名"), ("DEAKT", "SAP 停用日（DEAKT）"),
+        ("Old_Active", "是否啟用（舊）"), ("New_Active", "是否啟用（新）"), ("Action", "動作"),
+    ], "儀器管理窗口"),
     ("SAP資料略過", "sap_skipped", [
         ("Instrument_No", "儀器序號"), ("Asset_No", "資產編號"), ("Instrument_Name", "儀器名稱"),
         ("Reason", "說明"),
@@ -51,6 +56,7 @@ def summary_rows(report):
         ("SAP 查無資產", s["sap_missing"]),
         ("保管人變更", s["keeper_changes"]),
         ("保管人異常", s["keeper_anomalies"]),
+        ("本次停用／重新啟用", s.get("activation_changes", 0)),
         ("SAP 資料略過", s["sap_skipped"]),
     ]
     for field, count in sorted(s["field_counts"].items(), key=lambda kv: -kv[1]):

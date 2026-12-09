@@ -4,7 +4,9 @@ from airflow.exceptions import AirflowFailException
 
 from src.common.common import get_mssql_conn_str, get_sap_conn_params
 from src.instrument_sync.config import RFC_NAME, RFC_PARAMS, RFC_TABLE
-from src.instrument_sync.rules import SapValidationError, normalize_sap_rows, validate_sap_rows
+from src.instrument_sync.rules import (
+    SapValidationError, check_sap_columns, normalize_sap_rows, validate_sap_rows,
+)
 
 
 def get_sap_assets(**context):
@@ -18,10 +20,12 @@ def get_sap_assets(**context):
     finally:
         conn.close()
 
-    rows = normalize_sap_rows(result.get(RFC_TABLE, []))
-    print(f"✅ SAP {RFC_NAME} 回傳 {len(rows)} 筆")
+    raw = result.get(RFC_TABLE, [])
+    print(f"✅ SAP {RFC_NAME} 回傳 {len(raw)} 筆")
 
     try:
+        check_sap_columns(raw)
+        rows = normalize_sap_rows(raw)
         validate_sap_rows(rows)
     except SapValidationError as e:
         raise AirflowFailException(f"❌ SAP 資料檢核不通過，同步中止、主檔不異動：{e}")

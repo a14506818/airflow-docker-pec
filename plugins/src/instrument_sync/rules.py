@@ -4,11 +4,14 @@
 純 Python：不 import airflow / pyodbc / pyrfc，方便單元測試。
 每條規則都要有對應測試（plugins/tests/instrument_sync/test_rules.py），修改需經 code review 並先跑 dry-run。
 """
+import re
 from collections import Counter, defaultdict
+from datetime import date
 
 from src.instrument_sync.config import (
-    ALPHA_FIELDS, FIELD_LABELS, FIELD_MAP, JUNK_SAP_ACCOUNTS, KEEPER_ROLES, SAP_FIELDS,
-    SAP_KEEPER_FIELD, SAP_KEY, SAP_REQUIRED_FIELDS, WRITABLE_COLUMNS,
+    ACTIVE_COLUMN, ALPHA_FIELDS, ASSET_REG_TYPE, DATE_COLUMN_MAP, FIELD_LABELS, FIELD_MAP,
+    JUNK_SAP_ACCOUNTS, KEEPER_ROLES, SAP_DATE_FIELDS, SAP_FIELDS, SAP_KEEPER_FIELD, SAP_KEY,
+    SAP_REQUIRED_FIELDS, WRITABLE_COLUMNS,
 )
 
 
@@ -32,6 +35,28 @@ def alpha_out(value):
     return s.lstrip("0") or "0"
 
 
+_DATE_RE = re.compile(r"^(\d{4})-?(\d{2})-?(\d{2})")
+
+
+def sap_date(value):
+    """
+    SAP DATE → 'yyyy-MM-dd'；空值、'00000000' → None
+    接受 'YYYYMMDD'、date／datetime 物件、'yyyy-MM-dd…'；其他格式 raise SapValidationError
+    """
+    if isinstance(value, date):
+        return value.strftime("%Y-%m-%d")
+    s = clean(value)
+    if not s or s.strip("0-") == "":
+        return None
+    m = _DATE_RE.match(s)
+    if m:
+        try:
+            return date(*map(int, m.groups())).strftime("%Y-%m-%d")
+        except ValueError:
+            pass
+    raise SapValidationError(f"SAP 日期格式錯誤：{s!r}")
+
+
 def _is_changed(old, new):
     """新值有內容且與舊值不同才算異動（空值不覆蓋）"""
     return bool(new) and clean(old) != new
@@ -50,8 +75,25 @@ def normalize_sap_rows(rows):
         n = {f: clean(row.get(f)) for f in SAP_FIELDS}
         for f in ALPHA_FIELDS:
             n[f] = alpha_out(n[f])
+        for f in SAP_DATE_FIELDS:
+            try:
+                n[f] = sap_date(row.get(f)) or ""
+            except SapValidationError as e:
+                raise SapValidationError(f"資產 {n.get(SAP_KEY)} 的 {f}：{e}")
         out.append(n)
     return out
+
+
+def check_sap_columns(raw_rows):
+    """
+    RFC 回傳的欄位要包含 AKTIV、DEAKT（RFC 尚未更新時缺少）
+    缺少就中止：否則會把所有取得日期清空、所有儀器改回啟用
+    """
+    if not raw_rows:
+        return
+    missing = [f for f in SAP_DATE_FIELDS if f not in raw_rows[0]]
+    if missing:
+        raise SapValidationError(f"SAP 回傳缺少欄位 {', '.join(missing)}（RFC 是否已更新？）")
 
 
 def validate_sap_rows(rows):
@@ -141,6 +183,33 @@ def build_member_index(members):
 
 
 # F3 差異比對 ---------------------------------------------------------------------------------------
+def _sap_datetime(d):
+    """'yyyy-MM-dd' → 主檔格式 'yyyy-MM-dd 00:00:00'；空值 → None（寫入 NULL）"""
+    return f"{d} 00:00:00" if d else None
+
+
+def active_flag(deakt, today):
+    """DEAKT 有值且 ≤ 執行日 → 'N'；其他（含 SAP 取消停用）→ 'Y'"""
+    return "N" if deakt and deakt <= today.strftime("%Y-%m-%d") else "Y"
+
+
+def diff_status_fields(master, sap, today):
+    """
+    取得日期／停用日期／是否啟用：以 SAP 為準，SAP 空值也寫回（NULL／'Y'）
+    日期只比前 10 碼，值相同不寫，避免產生沒有意義的 log
+    """
+    targets = {}
+    for sap_field, col in DATE_COLUMN_MAP.items():
+        new_date = sap.get(sap_field, "")
+        if clean(master.get(col))[:10] != new_date:
+            targets[col] = _sap_datetime(new_date)
+    flag = active_flag(sap.get("DEAKT", ""), today)
+    if clean(master.get(ACTIVE_COLUMN)).upper() != flag:
+        targets[ACTIVE_COLUMN] = flag
+    return targets
+
+
+
 def diff_asset_fields(master, sap):
     """SAP 負責欄位：回傳 {主檔欄位: 新值}，只含真正有變動的欄位"""
     targets = {}
@@ -208,14 +277,19 @@ def diff_keepers(master, sap, index):
     return targets, keeper_change, anomalies
 
 
-def compute_sync(master_rows, sap_rows, members):
+def _display(value):
+    return "" if value is None else value
+
+
+def compute_sync(master_rows, sap_rows, members, today):
     """
     主流程：比對主檔、SAP、人事資料，產生寫入內容與報表
     master_rows: 主檔（MASTER_READ_COLUMNS）；sap_rows: 已 normalize + validate 的 SAP 資料；members: BPMSysUsers
+    today: 執行日（date，台北時間），判斷 DEAKT 是否已生效
     回傳 dict：
       updates  {Instrument_No: {欄位: 新值}}  — 只含有異動的儀器與欄位
       synced   [Instrument_No]                 — 在 SAP 比對成功、要更新 Last_Sync_Date 的儀器
-      changes / sap_missing / sap_skipped / keeper_changes / keeper_anomalies  — 報表區塊
+      changes / sap_missing / sap_skipped / keeper_changes / keeper_anomalies / activation_changes — 報表區塊
       stats                                    — 執行摘要
     """
     usable, skipped = split_sap_rows(sap_rows)
@@ -223,6 +297,7 @@ def compute_sync(master_rows, sap_rows, members):
 
     updates, synced = {}, []
     changes, sap_missing, sap_skipped, keeper_changes, keeper_anomalies = [], [], [], [], []
+    activation_changes = []
     master_with_asset = 0
 
     for m in master_rows:
@@ -242,6 +317,8 @@ def compute_sync(master_rows, sap_rows, members):
                 sap_missing.append(dict(base, Reason="SAP 查無此資產（可能已報廢或資產編號錯誤）"))
 
         targets = diff_asset_fields(m, sap) if sap else {}
+        if sap and clean(m.get("Reg_Type")).upper() == ASSET_REG_TYPE:
+            targets.update(diff_status_fields(m, sap, today))
         k_targets, k_change, k_anomalies = diff_keepers(m, sap, index)
         targets.update(k_targets)
 
@@ -258,7 +335,19 @@ def compute_sync(master_rows, sap_rows, members):
             updates[no] = targets
             for col, new in targets.items():
                 changes.append(dict(base, Field=col, Field_Label=FIELD_LABELS.get(col, col),
-                                    Old=clean(m.get(col)), New=new))
+                                    Old=clean(m.get(col)), New=_display(new)))
+
+        if ACTIVE_COLUMN in targets:
+            new_flag = targets[ACTIVE_COLUMN]
+            activation_changes.append(dict(
+                base,
+                Keeper=targets.get("Keeper", clean(m.get("Keeper"))),
+                Keeper_Name=targets.get("Keeper_Name", clean(m.get("Keeper_Name"))),
+                DEAKT=sap.get("DEAKT", ""),
+                Old_Active=clean(m.get(ACTIVE_COLUMN)),
+                New_Active=new_flag,
+                Action="停用" if new_flag == "N" else "重新啟用",
+            ))
 
     stats = {
         "sap_rows": len(sap_rows),
@@ -272,6 +361,7 @@ def compute_sync(master_rows, sap_rows, members):
         "sap_skipped": len(sap_skipped),
         "keeper_changes": len(keeper_changes),
         "keeper_anomalies": len(keeper_anomalies),
+        "activation_changes": len(activation_changes),
     }
     return {
         "updates": updates,
@@ -281,5 +371,6 @@ def compute_sync(master_rows, sap_rows, members):
         "sap_skipped": sap_skipped,
         "keeper_changes": keeper_changes,
         "keeper_anomalies": keeper_anomalies,
+        "activation_changes": activation_changes,
         "stats": stats,
     }
